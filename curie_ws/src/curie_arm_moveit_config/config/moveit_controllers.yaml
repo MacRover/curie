@@ -24,4 +24,4 @@ moveit_simple_controller_manager:
     default: True
 
 trajectory_execution:
-  allowed_start_tolerance: 0.05
+  allowed_start_tolerance: 0.1
