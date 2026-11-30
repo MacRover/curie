@@ -38,8 +38,8 @@
     </group> 
 
     <group name="wrist"> 
-        <joint name="wrist_pitch_joint"/>
-        <joint name="wrist_roll_joint"/> 
+        <joint name="wrist_pitch"/>
+        <joint name="wrist_roll"/> 
     </group> 
     <!-- I think we can use wrist link here but we may have to make another like fake link so that it isn't affected-->
     <!--END EFFECTOR: Purpose: Represent information about an end effector.-->

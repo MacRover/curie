@@ -24,6 +24,7 @@ private:
 
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr string_sub_;
   rclcpp::Client<keyboard_interfaces::srv::KeyPose>::SharedPtr key_pose_client_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr test_sub_;
   std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
   std::shared_ptr<moveit::planning_interface::MoveGroupInterface> arm_pos_; // just bottom 3 joints
   std::shared_ptr<moveit::planning_interface::MoveGroupInterface> wrist_; // just wrist roll and pitch

@@ -12,7 +12,9 @@ import threading
 import time
 from keyboard_interfaces.srv import KeyPose
 
-
+# rvec = rotation vector
+# tvec = translation vector 
+# ^^ Both relate camera frame to real world 
 camera_calibration = np.array([
     [883.41320896081095,   0.0, 330.58251882573597], 
     [  0.0, 896.10682912443781, 345.72570801640973],  
@@ -24,7 +26,7 @@ dist_coefficients = np.array([0.27921643041931032, -1.6546522818606531, 0.011809
 W = 0.354
 H = 0.123
 def make_key_positions():
-    r2, r3, r4, r5, r6 = 17.0, 36.0, 55.0, 74.0, 93.0
+    r2, r3, r4, r5, r6 = 34.0, 52.3, 69.88, 90.17, 111
     keys = {
         '`': (10.0, r2), '1': (29.05, r2), '2': (48.1, r2), '3': (67.15, r2),
         '4': (86.2, r2), '5': (105.25, r2), '6': (124.3, r2), '7': (143.35, r2),
@@ -54,10 +56,10 @@ class MarkerDetectionSystem(Node):
 
         aruco_dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
         aruco_params = aruco.DetectorParameters()
-        aruco_params.minMarkerPerimeterRate = 0.13
+        aruco_params.minMarkerPerimeterRate = 0.13 #Could increase this if we want to drown out smaller markers
         self.detector = aruco.ArucoDetector(aruco_dictionary, aruco_params)
 
-        self.cap = cv2.VideoCapture(1)
+        self.cap = cv2.VideoCapture(0)
         time.sleep(1.0)
         for _ in range(10):
             self.cap.read()
@@ -73,6 +75,7 @@ class MarkerDetectionSystem(Node):
         else:
             self.get_logger().warn("[DEBUG] Could not read a probe frame at startup to check resolution")
 
+        #let service handler sleep until a pose exists
         self.pose_cv = threading.Condition()
         self.last_rvec = None
         self.last_tvec = None
@@ -81,6 +84,7 @@ class MarkerDetectionSystem(Node):
         self.frame_lock = threading.Lock()
         self.last_frame = None
 
+        # need 2 callback groups - 1 for the service and the other to produce the pose 
         self.timer_cb_group = MutuallyExclusiveCallbackGroup()
         self.service_cb_group = MutuallyExclusiveCallbackGroup()
 
@@ -95,6 +99,7 @@ class MarkerDetectionSystem(Node):
         
         self.get_logger().info('MarkerDetectionSystem node started')
 
+    # each tick @ 30Hz grabs a cam feed 
     def timer_callback(self):
         ret, frame = self.cap.read()
         if not ret:
@@ -118,9 +123,12 @@ class MarkerDetectionSystem(Node):
         # xmin, xmax = 0, 100   #640 total x pixels 
         # roi = frame[ymin:ymax, xmin:xmax]
         # replace frame with roi *** 
+
+        # returns 4 pixel points per marker 
         corners, ids, rejected = self.detector.detectMarkers(frame)
         # DEBUG: what did detectMarkers actually see this frame?
         id_list = ids.flatten().tolist() if ids is not None else []
+
         self.get_logger().info(
             f"[DEBUG] Frame saw {len(id_list)} marker(s): {id_list}, "
             f"rejected candidates: {len(rejected) if rejected is not None else 0}",
@@ -135,6 +143,7 @@ class MarkerDetectionSystem(Node):
         with self.frame_lock:
             self.last_frame = display_frame
 
+        # Compute pose via detect_markers 
         rvec, tvec = self.detect_markers(corners, ids)
 
         if rvec is not None and tvec is not None:
@@ -147,6 +156,7 @@ class MarkerDetectionSystem(Node):
             with self.pose_cv:
                 self.last_rvec = rvec
                 self.last_tvec = tvec
+                # Wake any waiting service call 
                 self.pose_cv.notify_all()
         else:
             # DEBUG: explicitly note failure to compute a pose this frame
@@ -156,6 +166,7 @@ class MarkerDetectionSystem(Node):
             )
 
     def detect_markers(self, corners, ids):
+        # Wait for 4 markers detected 
         if ids is None or len(ids) < 4:
             self.get_logger().info(
                 f"[DEBUG] detect_markers: insufficient markers "
@@ -174,6 +185,7 @@ class MarkerDetectionSystem(Node):
                 throttle_duration_sec=1.0
             )
 
+        # organize the detected markers by pixels 
         centers = [(corners[i][0].mean(axis=0), mid, i)
                    for i, mid in enumerate(ids.flatten())]
         centers.sort(key=lambda c: c[0][0] + c[0][1])
@@ -188,12 +200,14 @@ class MarkerDetectionSystem(Node):
             throttle_duration_sec=1.0
         )
 
+        # Using top left corner of the keyboard as 0,0,0 y-down = +ve, x-right = +ve 
         marker_positions = {
-            tl[1]: np.array([0.0, 0.0, 0.0], dtype=np.float32),
-            tr[1]: np.array([W, 0.0, 0.0], dtype=np.float32),
-            bl[1]: np.array([0.0, H, 0.0], dtype=np.float32),
-            br[1]: np.array([W, H, 0.0], dtype=np.float32),
+            tl[1]: np.array([-0.012, -0.012, 0.0], dtype=np.float32),
+            tr[1]: np.array([W + 0.012, -0.012, 0.0], dtype=np.float32),
+            bl[1]: np.array([-0.012, H + 0.012, 0.0], dtype=np.float32),
+            br[1]: np.array([W + 0.012, H + 0.012, 0.0], dtype=np.float32),
         }
+
 
         object_pts, image_pts = [], []
         for i, mid in enumerate(ids.flatten()):
@@ -218,6 +232,7 @@ class MarkerDetectionSystem(Node):
         object_pts = np.array(object_pts, dtype=np.float32).reshape(-1, 1, 3)
         image_pts = np.array(image_pts, dtype=np.float32).reshape(-1, 1, 2)
 
+        # Try to map keyboard coordinates onto camera coordinates using SOLVEPNP_IPPE which is the planar target solver
         try:
             success, rvec, tvec = cv2.solvePnP(
                 object_pts, image_pts, camera_calibration, dist_coefficients,
@@ -238,7 +253,9 @@ class MarkerDetectionSystem(Node):
 
         return (rvec, tvec) if success else (None, None)
 
+    # Look up the key, and fill request
     def handle_request(self, request, response):
+        # Find the requested key 
         key = request.key
         self.get_logger().info(f"Looking for key '{key}'")
 
@@ -262,6 +279,7 @@ class MarkerDetectionSystem(Node):
             f"Using tvec={tvec.flatten().tolist()}",
         )
 
+        # Convert keyboard key position to camera frame position using rvec and tvec
         position = self.key_to_3d(key, rvec, tvec)
 
         # DEBUG: final computed 3D position for this key, in camera frame
@@ -276,7 +294,7 @@ class MarkerDetectionSystem(Node):
         response.pose.pose.position.y = float(position[1])
         response.pose.pose.position.z = float(position[2])
 
-        R, _ = cv2.Rodrigues(rvec)
+        R, _ = cv2.Rodrigues(rvec) # getting the keyboard's orientation
         response.pose.pose.orientation = self.rotation_matrix_to_quaternion(R)
         response.success = True
         return response
@@ -296,7 +314,8 @@ class MarkerDetectionSystem(Node):
 
         return pos_camera.flatten()
 
-    def rotation_matrix_to_quaternion(self, R):
+    # ROS uses quaternions and not rotation matrices 
+    def rotation_matrix_to_quaternion(self, R): 
         trace = R[0, 0] + R[1, 1] + R[2, 2]
         if trace > 0:
             s = 0.5 / np.sqrt(trace + 1.0)

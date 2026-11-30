@@ -10,9 +10,9 @@ def generate_launch_description():
     moveit_testing_node = Node( 
         package='moveit_testing' , 
         executable='moveit_testing' ,
-        name='moveit_testing' ,
         parameters=[moveit_config.to_dict()],
     )
+
     
     demo = generate_demo_launch(moveit_config)
     demo.add_action(moveit_testing_node)

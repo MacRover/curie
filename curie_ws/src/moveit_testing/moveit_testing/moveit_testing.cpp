@@ -1,5 +1,10 @@
 #include "moveit_testing.hpp"
+#include <sstream>
 
+// REMEMBER VCAN
+// sudo modprobe vcan
+// sudo ip link set up vcan0
+// ip link show vcan0
 PoseSubscriberMover::PoseSubscriberMover() : Node(
     "moveit_testing",
     rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true))
@@ -8,6 +13,29 @@ PoseSubscriberMover::PoseSubscriberMover() : Node(
         "/target_string", 10,
         std::bind(&PoseSubscriberMover::string_callback, this, _1));
 
+    test_sub_ = this->create_subscription<std_msgs::msg::String>(
+    "/test_cmd", 10,
+    [this](const std_msgs::msg::String::SharedPtr msg) {
+        if (!move_group_) {
+            RCLCPP_WARN(this->get_logger(), "move_group_ not ready");
+            return;
+        }
+        std::istringstream ss(msg->data);
+        std::string cmd;
+        ss >> cmd;
+
+        if (cmd == "home") {
+            go_home();
+        } else if (cmd == "pose") {
+            // pose is in the CAMERA frame, same as key_pose returns
+            geometry_msgs::msg::PoseStamped p;
+            p.header.frame_id = "camera_frame";
+            p.pose.orientation.w = 1.0;
+            ss >> p.pose.position.x >> p.pose.position.y >> p.pose.position.z;
+            RCLCPP_INFO(this->get_logger(), "TEST plan_and_execute -> %s",
+                        plan_and_execute(p) ? "OK" : "FAILED");
+        }
+    });
     key_pose_client_ = this->create_client<keyboard_interfaces::srv::KeyPose>("key_pose");
 
     RCLCPP_INFO(this->get_logger(), "[DEBUG] PoseSubscriberMover constructed. Subscribed to /target_string, created key_pose client.");
