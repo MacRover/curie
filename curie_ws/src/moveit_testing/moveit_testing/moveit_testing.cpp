@@ -2,9 +2,12 @@
 #include <sstream>
 
 // REMEMBER VCAN
-// sudo modprobe vcan
-// sudo ip link set up vcan0
-// ip link show vcan0
+/*
+sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan
+sudo ip link set up vcan0
+ip link show vcan0
+*/
 PoseSubscriberMover::PoseSubscriberMover() : Node(
     "moveit_testing",
     rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true))
@@ -12,30 +15,6 @@ PoseSubscriberMover::PoseSubscriberMover() : Node(
     string_sub_ = this->create_subscription<std_msgs::msg::String>(
         "/target_string", 10,
         std::bind(&PoseSubscriberMover::string_callback, this, _1));
-
-    test_sub_ = this->create_subscription<std_msgs::msg::String>(
-    "/test_cmd", 10,
-    [this](const std_msgs::msg::String::SharedPtr msg) {
-        if (!move_group_) {
-            RCLCPP_WARN(this->get_logger(), "move_group_ not ready");
-            return;
-        }
-        std::istringstream ss(msg->data);
-        std::string cmd;
-        ss >> cmd;
-
-        if (cmd == "home") {
-            go_home();
-        } else if (cmd == "pose") {
-            // pose is in the CAMERA frame, same as key_pose returns
-            geometry_msgs::msg::PoseStamped p;
-            p.header.frame_id = "camera_frame";
-            p.pose.orientation.w = 1.0;
-            ss >> p.pose.position.x >> p.pose.position.y >> p.pose.position.z;
-            RCLCPP_INFO(this->get_logger(), "TEST plan_and_execute -> %s",
-                        plan_and_execute(p) ? "OK" : "FAILED");
-        }
-    });
     key_pose_client_ = this->create_client<keyboard_interfaces::srv::KeyPose>("key_pose");
 
     RCLCPP_INFO(this->get_logger(), "[DEBUG] PoseSubscriberMover constructed. Subscribed to /target_string, created key_pose client.");
@@ -123,15 +102,12 @@ static Eigen::Isometry3d T_eef_cam()
     Eigen::Isometry3d T = Eigen::Isometry3d::Identity();
 
     // Translation: camera origin relative to eef origin, in eef-local axes (meters)
-    T.translation() << 0.02, 0.0, 0.03;
+    // Think of 4x4 matrix (tl 3x3 is for rotation) this is the far right column of translations. 
+    T.translation() << 0.0, 0.0, 0.0;
 
-    // Rotation: camera optical frame relative to eef frame (radians)
-    double yaw = 0.0, pitch = 0.0, roll = 0.0;
-    Eigen::Matrix3d R = (Eigen::AngleAxisd(yaw,   Eigen::Vector3d::UnitZ()) *
-                         Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
-                         Eigen::AngleAxisd(roll,  Eigen::Vector3d::UnitX())).toRotationMatrix();
-    T.linear() = R;
-
+    // Flips camera axis to eef axis 
+    // Confirmed through RVIZ: Check TF directions -> eef frame is different than base frame. 
+    T.linear() = Eigen::AngleAxisd(M_PI, Eigen::Vector3d::UnitX()).toRotationMatrix();
     return T;
 }
 
@@ -144,8 +120,9 @@ geometry_msgs::msg::PoseStamped PoseSubscriberMover::camera_pose_to_base( // Thi
     Eigen::Isometry3d T_base_eef;
     tf2::fromMsg(home_pose_.pose, T_base_eef);
 
-    Eigen::Isometry3d T_base_target = T_base_eef * T_eef_cam() * T_cam_target;
+    Eigen::Isometry3d T_base_target = T_base_eef * T_eef_cam() * T_cam_target; // Multiplies matrices for camera frame, eef frame, and base frame to get camera frame to base frame. 
 
+    
     geometry_msgs::msg::PoseStamped result;
     result.header.frame_id = home_pose_.header.frame_id;
     result.pose = tf2::toMsg(T_base_target); // This is returning the base target this is what needs to change specifically. 
@@ -217,7 +194,9 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
 bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped& pose_msg)
 {
     geometry_msgs::msg::PoseStamped target_pose = camera_pose_to_base(pose_msg.pose);
-
+    target_pose.pose.position.x -= 0.8; // subtracting the starting position 
+    target_pose.pose.position.y -= 0.25;  // z should be maybe 2cm down for middle row 
+    target_pose.pose.position.z -= 0.04; // from tests in RVIZ i dont think movements in the -ve y direction are working. 
     move_group_->setPositionTarget(
         target_pose.pose.position.x,
         target_pose.pose.position.y,
@@ -225,6 +204,14 @@ bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped
     move_group_->setGoalTolerance(0.01);
     move_group_->setPlanningTime(10.0);
 
+    const auto& p = target_pose.pose.position;
+    const auto& h = home_pose_.pose.position;
+    double d = std::sqrt(std::pow(p.x-h.x,2)+std::pow(p.y-h.y,2)+std::pow(p.z-h.z,2));
+    RCLCPP_INFO(get_logger(), "target in %s: (%.3f %.3f %.3f), %.3f m from home, eef link=%s",
+        target_pose.header.frame_id.c_str(), p.x, p.y, p.z, d,
+        move_group_->getEndEffectorLink().c_str());
+    RCLCPP_INFO(this->get_logger(), "Position -> x: %.2f, y: %.2f, z: %.2f",
+                target_pose.pose.position.x, target_pose.pose.position.y, target_pose.pose.position.z);
     moveit::planning_interface::MoveGroupInterface::Plan my_plan;
     bool success = (move_group_->plan(my_plan) == moveit::core::MoveItErrorCode::SUCCESS);
 

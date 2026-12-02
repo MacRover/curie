@@ -15,6 +15,9 @@ from keyboard_interfaces.srv import KeyPose
 # rvec = rotation vector
 # tvec = translation vector 
 # ^^ Both relate camera frame to real world 
+
+# cx = 655 on 1280/2 resolution ~15 pixels 
+# cy = 333 on 720/2 resolution ~27 pixels 
 camera_calibration = np.array([
     [1128.152161210696, 0.0, 655.96935283797825], 
     [0.0, 1127.1556392831596, 333.28614338236275], 
@@ -23,7 +26,7 @@ camera_calibration = np.array([
 
 dist_coefficients = np.array([0.10607884343449489, -0.42881002780782407, -0.0070485981821552775, -0.00092209362906228753, 0.46744300375395198], dtype=np.float32)
 
-W = 0.354
+W = 0.354 # does not currently include aruco tags W and H are only for keyboard
 H = 0.123
 def make_key_positions():
     r2, r3, r4, r5, r6 = 34.0, 52.3, 69.88, 90.17, 111
@@ -60,6 +63,10 @@ class MarkerDetectionSystem(Node):
         self.detector = aruco.ArucoDetector(aruco_dictionary, aruco_params)
 
         self.cap = cv2.VideoCapture(0)
+        # self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        # self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        # self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
         time.sleep(1.0)
         for _ in range(10):
             self.cap.read()
@@ -79,6 +86,7 @@ class MarkerDetectionSystem(Node):
         self.pose_cv = threading.Condition()
         self.last_rvec = None
         self.last_tvec = None
+        # self.last_pose_time = 0.0
 
         # frame shared with main thread for display only, guarded by its own lock
         self.frame_lock = threading.Lock()
@@ -102,6 +110,7 @@ class MarkerDetectionSystem(Node):
     # each tick @ 30Hz grabs a cam feed 
     def timer_callback(self):
         ret, frame = self.cap.read()
+        self.last_pose_time = time.monotonic()
         if not ret:
             self.get_logger().warn('Camera read failed', throttle_duration_sec=2.0)
             return
@@ -167,23 +176,13 @@ class MarkerDetectionSystem(Node):
 
     def detect_markers(self, corners, ids):
         # Wait for 4 markers detected 
-        if ids is None or len(ids) < 4:
+        if ids is None or len(ids) != 4:
             self.get_logger().info(
                 f"[DEBUG] detect_markers: insufficient markers "
-                f"(have {0 if ids is None else len(ids)}, need >= 4)",
+                f"(have {0 if ids is None else len(ids)}, need = 4)",
                 throttle_duration_sec=1.0
             )
             return None, None
-
-        # DEBUG: flag if more than 4 markers are visible, since the corner-role
-        # assignment logic below assumes exactly 4.
-        if len(ids) > 4:
-            self.get_logger().warn(
-                f"[DEBUG] detect_markers: {len(ids)} markers visible, but corner-role "
-                f"logic assumes exactly 4. Extra/duplicate markers may cause wrong "
-                f"corner assignment.",
-                throttle_duration_sec=1.0
-            )
 
         # organize the detected markers by pixels 
         centers = [(corners[i][0].mean(axis=0), mid, i)
@@ -263,7 +262,7 @@ class MarkerDetectionSystem(Node):
             self.get_logger().warn(f"[DEBUG] Key '{key}' not found in KEY_POSITIONS")
             response.success = False
             return response
-
+        # t_req = time.monotonic()
         with self.pose_cv:
             if self.last_rvec is None or self.last_tvec is None:
                 self.get_logger().warn(f"Waiting for Aruco marker for key '{key}'...")
