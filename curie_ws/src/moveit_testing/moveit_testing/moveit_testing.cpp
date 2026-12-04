@@ -192,48 +192,46 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
     });
     typing_thread_.detach();
 }
-bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped& pose_msg)
+
+bool PoseSubscriberMover::move_to_xyz(double x, double y, double z)
 {
-    auto target_pose = camera_pose_to_base(pose_msg.pose);
-
-    // Constants to compensate for the error THAT I CANNOT FIGURE OUT 
-    target_pose.pose.position.x -= 0.8;
-    target_pose.pose.position.y -= 0.25;
-    target_pose.pose.position.z -= 0.04;
-
-    // Stage 1: position-only plan, just to get shoulder/elbow/base -> This should fix our problem without having 6 joints we cannot fully constrain the arm. 
-    // Still using position_only_IK = true so no orientation here. 
     move_group_->setStartStateToCurrentState();
-    move_group_->setPositionTarget(target_pose.pose.position.x,
-                                   target_pose.pose.position.y,
-                                   target_pose.pose.position.z);
+    move_group_->setPositionTarget(x, y, z);
     move_group_->setGoalTolerance(0.01);
     move_group_->setPlanningTime(10.0);
 
-    moveit::planning_interface::MoveGroupInterface::Plan plan1;
-    if (move_group_->plan(plan1) != moveit::core::MoveItErrorCode::SUCCESS) return false; // If this initial plan for the shoulder/elbow/base goes well, then we move to the next stage on working with the wrist
+    moveit::planning_interface::MoveGroupInterface::Plan p1;
+    if (move_group_->plan(p1) != moveit::core::MoveItErrorCode::SUCCESS) return false;
 
-    // Stage 2: same shoulder/elbow/base, wrist forced to keep home orientation
-    const auto& jt = plan1.trajectory_.joint_trajectory;
+    const auto& jt = p1.trajectory_.joint_trajectory;
     std::map<std::string, double> goal;
     for (size_t i = 0; i < jt.joint_names.size(); ++i)
         goal[jt.joint_names[i]] = jt.points.back().positions[i];
 
-    double pitch = goal["shoulder_joint"] + goal["elbow_joint"];
-    if (std::abs(pitch) > 1.57) {   // wrist_pitch limit
-        RCLCPP_WARN(get_logger(), "Orientation-preserving pitch %.2f exceeds wrist limit", pitch);
+    double wrist = goal["shoulder_joint"] + goal["elbow_joint"];
+    if (std::abs(wrist) > 1.57) {
+        RCLCPP_WARN(get_logger(), "wrist_pitch %.2f exceeds limit", wrist);
         return false;
     }
-    goal["wrist_pitch"] = pitch;
+    goal["wrist_pitch"] = wrist - 1.57;
     goal["wrist_roll"]  = 0.0;
 
-    move_group_->setStartStateToCurrentState(); // Tells moveit to start planning from the arm's actual joint positions currently rather than from any other state. 
+    move_group_->setStartStateToCurrentState();
     move_group_->setJointValueTarget(goal);
-    moveit::planning_interface::MoveGroupInterface::Plan plan2;
-    if (move_group_->plan(plan2) != moveit::core::MoveItErrorCode::SUCCESS) return false;
+    moveit::planning_interface::MoveGroupInterface::Plan p2;
+    if (move_group_->plan(p2) != moveit::core::MoveItErrorCode::SUCCESS) return false;
+    return move_group_->execute(p2) == moveit::core::MoveItErrorCode::SUCCESS;
+}
 
-    move_group_->execute(plan2);
-    return true;
+bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped& pose_msg)
+{
+    auto t = camera_pose_to_base(pose_msg.pose).pose.position;
+    t.x -= 0.8; t.y -= 0.25; t.z -= 0.04;   
+
+    bool ok = move_to_xyz(t.x, t.y, t.z);
+    if (ok) { rclcpp::sleep_for(std::chrono::seconds(1)); ok = move_to_xyz(t.x + 0.02, t.y, t.z); }
+    if (ok) { rclcpp::sleep_for(std::chrono::seconds(1)); ok = move_to_xyz(t.x, t.y, t.z); }
+    return ok;
 }
 
 void PoseSubscriberMover::go_home()
