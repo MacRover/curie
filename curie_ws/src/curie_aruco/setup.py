@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
 		'curie_aruco = curie_aruco.curie_aruco:main',
+        'distortion_testing = curie_aruco.distortionTesting:main'
         ],
     },
 )
