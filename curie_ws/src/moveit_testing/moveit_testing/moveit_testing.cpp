@@ -9,11 +9,8 @@ sudo ip link add dev vcan0 type vcan
 sudo ip link set up vcan0
 ip link show vcan0
 
-
-
-
-Ok so steps for real testing -> changing all vcan0 to can0. Especially the line in the urdf at the top that says use_vcan 
-Check about creating a separate yaml for this. How would this actually translate to real life? Are coordinates going to change? 
+Copy paste below to create the rviz box 
+ros2 topic pub /visualization_marker visualization_msgs/msg/Marker "{header: {frame_id: 'world'}, ns: 'my_rectangle', id: 0, type: 4, action: 0, pose: {orientation: {w: 1.0}}, scale: {x: 0.01}, color: {r: 0.0, g: 1.0, b: 0.0, a: 1.0}, points: [{x: 0.922, y: 0.216, z: 0.81589}, {x: 0.922, y: -0.138, z: 0.81589}, {x: 0.922, y: -0.138, z: 0.69289}, {x: 0.922, y: 0.216, z: 0.69289}, {x: 0.922, y: 0.216, z: 0.81589}]}"
 */
 
 PoseSubscriberMover::PoseSubscriberMover() : Node(
@@ -111,7 +108,7 @@ static Eigen::Isometry3d T_eef_cam()
 
     // Translation: camera origin relative to eef origin, in eef-local axes (meters)
     // Think of 4x4 matrix (tl 3x3 is for rotation) this is the far right column of translations. 
-    T.translation() << 0.0, 0.00874, -0.08347;
+    T.translation() << 0.0, 0.00874, -0.08347; // This is where camera offset is put 
 
     // Flips camera axis to eef axis 
     // Confirmed through RVIZ: Check TF directions -> eef frame is different than base frame. 
@@ -134,6 +131,8 @@ geometry_msgs::msg::PoseStamped PoseSubscriberMover::camera_pose_to_base(
     geometry_msgs::msg::PoseStamped result;
     result.header.frame_id = home_pose_.header.frame_id;
     result.pose = tf2::toMsg(T_base_target); // This is returning the base target this is what needs to change specifically. 
+
+    RCLCPP_INFO(this->get_logger(), "!!!INFORMATION!!!: x = %f, y = %f, z = %f ", result.pose.position.x, result.pose.position.y, result.pose.position.z); 
     return result;
 }
 
@@ -203,7 +202,7 @@ bool PoseSubscriberMover::move_to_xyz(double x, double y, double z)
     move_group_->setStartStateToCurrentState();
     move_group_->setPositionTarget(x, y, z);
     move_group_->setGoalTolerance(0.01);
-    move_group_->setPlanningTime(10.0);
+    move_group_->setPlanningTime(5.0);
 
     moveit::planning_interface::MoveGroupInterface::Plan p1;
     if (move_group_->plan(p1) != moveit::core::MoveItErrorCode::SUCCESS) return false;
@@ -218,7 +217,7 @@ bool PoseSubscriberMover::move_to_xyz(double x, double y, double z)
         RCLCPP_WARN(get_logger(), "wrist_pitch %.2f exceeds limit", wrist);
         return false;
     }
-    goal["wrist_pitch"] = wrist - 1.57;
+    goal["wrist_pitch"] = wrist - 1.57; // Will not be -1.57 in real arm. Just change that value to 0 for actual orientation.  
     goal["wrist_roll"]  = 0.0;
 
     move_group_->setStartStateToCurrentState();
@@ -230,9 +229,7 @@ bool PoseSubscriberMover::move_to_xyz(double x, double y, double z)
 
 bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped& pose_msg)
 {
-    auto t = camera_pose_to_base(pose_msg.pose).pose.position;
-    t.x -= 0.8; t.y -= 0.25; t.z -= 0.04;   
-
+    auto t = camera_pose_to_base(pose_msg.pose).pose.position; 
     bool ok = move_to_xyz(t.x, t.y, t.z);
     if (ok) { rclcpp::sleep_for(std::chrono::seconds(1)); ok = move_to_xyz(t.x + 0.02, t.y, t.z); }
     if (ok) { rclcpp::sleep_for(std::chrono::seconds(1)); ok = move_to_xyz(t.x, t.y, t.z); }

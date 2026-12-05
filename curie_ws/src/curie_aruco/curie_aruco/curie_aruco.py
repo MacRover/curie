@@ -18,6 +18,8 @@ from keyboard_interfaces.srv import KeyPose
 
 # cx = 655 on 1280/2 resolution ~15 pixels 
 # cy = 333 on 720/2 resolution ~27 pixels 
+
+OFFSET = 0.012
 camera_calibration = np.array([
     [1128.152161210696, 0.0, 655.96935283797825], 
     [0.0, 1127.1556392831596, 333.28614338236275], 
@@ -59,13 +61,28 @@ class MarkerDetectionSystem(Node):
 
         aruco_dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
         aruco_params = aruco.DetectorParameters()
-        aruco_params.minMarkerPerimeterRate = 0.13 #Could increase this if we want to drown out smaller markers
+        aruco_params.minMarkerPerimeterRate = 0.05 #Could increase this if we want to drown out smaller markers
         self.detector = aruco.ArucoDetector(aruco_dictionary, aruco_params)
 
         self.cap = cv2.VideoCapture(0)
-        # self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        # self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        # self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if not self.cap.isOpened():
+            self.get_logger().error('Failed to open camera!')
+
+        # MJPG is often needed to get 720p at a usable frame rate
+        self.cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+
+        time.sleep(1.0)
+        for _ in range(10):
+            self.cap.read()
+
+        w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        self.get_logger().info(f"[DEBUG] Camera actual resolution: {w}x{h}")
+        if (w, h) != (1280, 720):
+            self.get_logger().error(
+                f"Camera is {w}x{h} but calibration is for 1280x720. Poses will be wrong!")
 
         time.sleep(1.0)
         for _ in range(10):
@@ -201,10 +218,10 @@ class MarkerDetectionSystem(Node):
 
         # Using top left corner of the keyboard as 0,0,0 y-down = +ve, x-right = +ve 
         marker_positions = {
-            tl[1]: np.array([-0.012, -0.012, 0.0], dtype=np.float32),
-            tr[1]: np.array([W + 0.012, -0.012, 0.0], dtype=np.float32),
-            bl[1]: np.array([-0.012, H + 0.012, 0.0], dtype=np.float32),
-            br[1]: np.array([W + 0.012, H + 0.012, 0.0], dtype=np.float32),
+            tl[1]: np.array([-OFFSET, -OFFSET, 0.0], dtype=np.float32),
+            tr[1]: np.array([W + OFFSET, -OFFSET, 0.0], dtype=np.float32),
+            bl[1]: np.array([-OFFSET, H + OFFSET, 0.0], dtype=np.float32),
+            br[1]: np.array([W + OFFSET, H + OFFSET, 0.0], dtype=np.float32),
         }
 
 
@@ -248,7 +265,6 @@ class MarkerDetectionSystem(Node):
             f"object_pts={len(object_pts)}, image_pts={len(image_pts)}",
             throttle_duration_sec=1.0
         )
-
 
         return (rvec, tvec) if success else (None, None)
 
