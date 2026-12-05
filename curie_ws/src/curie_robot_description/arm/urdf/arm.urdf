@@ -296,20 +296,6 @@
     <child  
       link="camera_link" /> 
   </joint>
-  <link  
-    name="camera_optical_frame"> 
-  </link> 
-  <joint 
-    name="camera_optical_frame_joint" 
-    type="fixed">
-    <origin 
-      xyz="0 0 0"
-      rpy="-1.57078 0 -1.5708" /> 
-    <parent
-      link="camera_link" /> 
-    <child
-      link="camera_optical_frame" /> 
-  </joint> 
   <link
     name="endeffector_link">
     <inertial>

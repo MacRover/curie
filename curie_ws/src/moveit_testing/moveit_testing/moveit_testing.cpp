@@ -8,7 +8,14 @@ sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
 sudo ip link set up vcan0
 ip link show vcan0
+
+
+
+
+Ok so steps for real testing -> changing all vcan0 to can0. Especially the line in the urdf at the top that says use_vcan 
+Check about creating a separate yaml for this. How would this actually translate to real life? Are coordinates going to change? 
 */
+
 PoseSubscriberMover::PoseSubscriberMover() : Node(
     "moveit_testing",
     rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true))
@@ -145,23 +152,6 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
 
     std::string text = msg->data; // this is the input string 
 
-    /*
-        Like doing something like 
-        std::string pose_list; 
-        auto current_offset; 
-        for(i = 0; i < len(text); i++)
-        {
-            auto next_pose = get_key_pose(text[i]); // Use next_pose so you only have to call get_key_pose() once per character
-
-            if(i = 0); pose_list[i] = next_pose; // Get a list of poses and store them to the pose_list.
-            else{
-                pose_list[i] = next_pose + current_offset
-            }
-            current_offset -= next_pose; // This is the offset of current position. E.g. your first move leaves you at 0,2,4. Take this as new 0,0,0. Your next move wants you to go to 5,-2, 3. How do you get there? You move 5, -4, -1. Therefor, you get to your position of 5, -2, 3. I BELIEVE THIS IS HOW IT WORKS BUT IDK FOR SURE YET. 
-        } 
-
-
-    */
     RCLCPP_INFO(this->get_logger(), "[DEBUG] Starting typing_thread_ for text of length %zu", text.size());
 
     typing_thread_ = std::thread([this, text]() {
@@ -175,10 +165,7 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
                 continue;
             }
 
-            RCLCPP_INFO(this->get_logger(), "[DEBUG] Got valid pose for key '%s', calling plan_and_execute()", key.c_str());
-
-            // So if we want to change this so that it does not immediately do it, then we should actually just store the poses in a list, then make subsequent plan_and_execute calls. 
-            
+            RCLCPP_INFO(this->get_logger(), "[DEBUG] Got valid pose for key '%s', calling plan_and_execute()", key.c_str());       
             // Check that there is no blocking and that characters will just come through w/out delay
             if (plan_and_execute(pose)) { // STEP 2: 
                 RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned true for key '%s', calling go_home()", key.c_str());
@@ -193,8 +180,26 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
     typing_thread_.detach();
 }
 
+struct ConstraintGuard {
+    std::shared_ptr<moveit::planning_interface::MoveGroupInterface> mg;
+    ~ConstraintGuard() { mg->clearPathConstraints(); }
+};
+
 bool PoseSubscriberMover::move_to_xyz(double x, double y, double z)
 {
+    ConstraintGuard guard{move_group_};
+    moveit_msgs::msg::JointConstraint jc;
+    jc.joint_name = "base_rotation";      // Replace with your URDF joint name
+    jc.position = 0.0;              // Center of the allowed range
+    jc.tolerance_above = 0.5;       // Max allowed: 0.0 + 0.5 = +0.5 rad
+    jc.tolerance_below = 0.5;       // Min allowed: 0.0 - 0.5 = -0.5 rad
+    jc.weight = 1.0;                // Priority weight (0.0 to 1.0)
+
+    // 2. Wrap it in a Constraints message and apply as a path constraint
+    moveit_msgs::msg::Constraints path_constraints;
+    path_constraints.name = "joint_1_range_limit";
+    path_constraints.joint_constraints.push_back(jc);
+    move_group_->setPathConstraints(path_constraints);
     move_group_->setStartStateToCurrentState();
     move_group_->setPositionTarget(x, y, z);
     move_group_->setGoalTolerance(0.01);
