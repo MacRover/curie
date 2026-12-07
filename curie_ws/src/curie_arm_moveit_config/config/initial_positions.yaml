@@ -1,9 +1,9 @@
 # Default initial positions for arm's ros2_control fake system
 
 initial_positions:
-  base_rotation: 0
-  elbow_joint: 0
-  shoulder_joint: 0
-  wrist_pitch: 0
-  wrist_roll: 0
-  gripper: 0
+  base_rotation: 0.0
+  elbow_joint: 1.22
+  shoulder_joint: 0.0
+  wrist_pitch: 1.22
+  wrist_roll: 0.0
+  gripper: 0.0
