@@ -167,10 +167,10 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
             RCLCPP_INFO(this->get_logger(), "[DEBUG] Got valid pose for key '%s', calling plan_and_execute()", key.c_str());       
             // Check that there is no blocking and that characters will just come through w/out delay
             if (plan_and_execute(pose)) { // STEP 2: 
-                RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned true for key '%s', calling go_home()", key.c_str());
-                go_home(); // STEP 3: 
+                RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned true for key '%s', calling back_off()", key.c_str());
+                back_off(); // STEP 3: 
             } else {
-                RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned false for key '%s', skipping go_home()", key.c_str());
+                RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned false for key '%s', skipping back_off()", key.c_str());
             }
         }
         RCLCPP_INFO(this->get_logger(), "[DEBUG] typing_thread_ finished processing text, clearing is_typing_");
@@ -236,25 +236,11 @@ bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped
     return ok;
 }
 
-void PoseSubscriberMover::go_home()
+void PoseSubscriberMover::back_off()
 {
-    RCLCPP_INFO(this->get_logger(), "[DEBUG] go_home() called, targeting joint-space home {0,0,0,0}");
-
-    std::vector<double> home_joints = {0.0, 0.0, 0.0, 0.0};
-    move_group_->setJointValueTarget(home_joints);
-    move_group_->setPlanningTime(10.0);
-
-    moveit::planning_interface::MoveGroupInterface::Plan my_plan;
-    RCLCPP_INFO(this->get_logger(), "[DEBUG] go_home(): calling move_group_->plan()...");
-    bool success = (move_group_->plan(my_plan) == moveit::core::MoveItErrorCode::SUCCESS);
-    RCLCPP_INFO(this->get_logger(), "[DEBUG] go_home(): plan %s", success ? "SUCCEEDED" : "FAILED");
-    if (success) {
-        RCLCPP_INFO(this->get_logger(), "[DEBUG] go_home(): calling move_group_->execute()...");
-        auto exec_result = move_group_->execute(my_plan);
-        RCLCPP_INFO(this->get_logger(),
-            "[DEBUG] go_home(): execute() returned MoveItErrorCode val=%d",
-            exec_result.val);
-    }
+    geometry_msgs::msg::PoseStamped current_pose = move_group_->getCurrentPose();
+    RCLCPP_INFO(this->get_logger(), "[DEBUG] back_off() called, targeting location {%f,%f,%f}", current_pose.pose.position.x - 0.1, current_pose.pose.position.y, current_pose.pose.position.z);
+    move_to_xyz(current_pose.pose.position.x - 0.1, current_pose.pose.position.y, current_pose.pose.position.z);
 }
 
 int main(int argc, char* argv[])

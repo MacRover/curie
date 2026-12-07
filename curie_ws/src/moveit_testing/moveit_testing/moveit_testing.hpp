@@ -21,7 +21,7 @@ private:
   bool plan_and_execute(const geometry_msgs::msg::PoseStamped & pose_msg);
   bool move_to_xyz(double x, double y, double z);
   geometry_msgs::msg::PoseStamped camera_pose_to_base(const geometry_msgs::msg::Pose & pose_in_cam);
-  void go_home();
+  void back_off();
 
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr string_sub_;
   rclcpp::Client<keyboard_interfaces::srv::KeyPose>::SharedPtr key_pose_client_;
