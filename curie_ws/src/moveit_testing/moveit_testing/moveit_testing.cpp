@@ -21,6 +21,7 @@ PoseSubscriberMover::PoseSubscriberMover() : Node(
         "/target_string", 10,
         std::bind(&PoseSubscriberMover::string_callback, this, _1));
     key_pose_client_ = this->create_client<keyboard_interfaces::srv::KeyPose>("key_pose");
+    target_poses_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>("/target_poses", 10);
 
     RCLCPP_INFO(this->get_logger(), "[DEBUG] PoseSubscriberMover constructed. Subscribed to /target_string, created key_pose client.");
 }
@@ -30,6 +31,8 @@ void PoseSubscriberMover::init_moveit()
     RCLCPP_INFO(this->get_logger(), "[DEBUG] init_moveit() starting");
 
     auto moveit_node = std::make_shared<rclcpp::Node>("moveit_internal");
+    // Order must match the planning group's joint order
+    static const std::vector<double> kHomeJoints = {0.0,  -0.593412, 1.3439, 0.733038, 0.0};
     move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
         moveit_node, PLANNING_GROUP);
     arm_pos_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(moveit_node, "arm_pos");
@@ -43,7 +46,13 @@ void PoseSubscriberMover::init_moveit()
     });
 
     RCLCPP_INFO(this->get_logger(), "[DEBUG] Calling move_group_->getCurrentPose() to establish home_pose_");
-    home_pose_ = move_group_->getCurrentPose();
+    const auto model = move_group_->getRobotModel();
+    moveit::core::RobotState st(model);
+    st.setToDefaultValues();
+    st.setJointGroupPositions(PLANNING_GROUP, kHomeJoints);
+    st.update();
+    home_pose_.header.frame_id = model->getModelFrame();
+    home_pose_.pose = tf2::toMsg(st.getGlobalLinkTransform("endeffector_link"));
 
     RCLCPP_INFO(this->get_logger(), "Current pose: x=%.3f y=%.3f z=%.3f",
         home_pose_.pose.position.x,
@@ -60,6 +69,15 @@ void PoseSubscriberMover::init_moveit()
         home_pose_.pose.orientation.w,
         home_pose_.header.frame_id.c_str());
 
+    move_group_->setStartStateToCurrentState();
+    move_group_->setJointValueTarget(kHomeJoints);
+    moveit::planning_interface::MoveGroupInterface::Plan home_plan;
+    if (move_group_->plan(home_plan) == moveit::core::MoveItErrorCode::SUCCESS) {
+        move_group_->execute(home_plan);
+        RCLCPP_INFO(this->get_logger(), "[DEBUG] Moved to kHomeJoints");
+    } else {
+        RCLCPP_ERROR(this->get_logger(), "Failed to plan to kHomeJoints");
+    }
     RCLCPP_INFO(this->get_logger(), "[DEBUG] init_moveit() complete");
 }
 
@@ -108,7 +126,7 @@ static Eigen::Isometry3d T_eef_cam()
 
     // Translation: camera origin relative to eef origin, in eef-local axes (meters)
     // Think of 4x4 matrix (tl 3x3 is for rotation) this is the far right column of translations. 
-    T.translation() << 0.0, 0.00874, -0.08347; // This is where camera offset is put 
+    T.translation() << 0.0, -0.02, -0.1; // Translation vector to go from camera to stick measured in camera frame (x is horizontal, y is vertical (+ve is down), z is depth) so camera is 2cm up and 10cm further than pokey stick tip :) 
 
     // Flips camera axis to eef axis 
     // Confirmed through RVIZ: Check TF directions -> eef frame is different than base frame. 
@@ -133,6 +151,21 @@ geometry_msgs::msg::PoseStamped PoseSubscriberMover::camera_pose_to_base(
     result.pose = tf2::toMsg(T_base_target); // This is returning the base target this is what needs to change specifically. 
 
     RCLCPP_INFO(this->get_logger(), "!!!INFORMATION!!!: x = %f, y = %f, z = %f ", result.pose.position.x, result.pose.position.y, result.pose.position.z); 
+    target_poses_.header.frame_id = result.header.frame_id;
+    target_poses_.header.stamp = this->now();
+    target_poses_.poses.push_back(result.pose);
+    target_keys_.push_back(current_key_);
+    target_poses_pub_->publish(target_poses_);
+
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(4)
+       << "\n  #  key        x        y        z\n";
+    for (size_t i = 0; i < target_poses_.poses.size(); ++i) {
+        const auto & p = target_poses_.poses[i].position;
+        ss << std::setw(3) << i << "   '" << target_keys_[i] << "'"
+           << std::setw(9) << p.x << std::setw(9) << p.y << std::setw(9) << p.z << "\n";
+    }
+    RCLCPP_INFO(this->get_logger(), "%s", ss.str().c_str());
     return result;
 }
 
@@ -166,9 +199,10 @@ void PoseSubscriberMover::string_callback(const std_msgs::msg::String::SharedPtr
 
             RCLCPP_INFO(this->get_logger(), "[DEBUG] Got valid pose for key '%s', calling plan_and_execute()", key.c_str());       
             // Check that there is no blocking and that characters will just come through w/out delay
+            current_key_ = c; 
             if (plan_and_execute(pose)) { // STEP 2: 
                 RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned true for key '%s', calling back_off()", key.c_str());
-                back_off(); // STEP 3: 
+                //back_off(pose); // STEP 3: 
             } else {
                 RCLCPP_INFO(this->get_logger(), "[DEBUG] plan_and_execute() returned false for key '%s', skipping back_off()", key.c_str());
             }
@@ -235,14 +269,15 @@ bool PoseSubscriberMover::plan_and_execute(const geometry_msgs::msg::PoseStamped
     if (ok) { rclcpp::sleep_for(std::chrono::seconds(1)); ok = move_to_xyz(t.x, t.y, t.z); }
     return ok;
 }
-
-void PoseSubscriberMover::back_off()
+/*
+void PoseSubscriberMover::back_off(geometry_msgs::msg::PoseStamped_ pose)
 {
-    geometry_msgs::msg::PoseStamped current_pose = move_group_->getCurrentPose();
+    geometry_msgs::msg::PoseStamped current_pose = pose;
     RCLCPP_INFO(this->get_logger(), "[DEBUG] back_off() called, targeting location {%f,%f,%f}", current_pose.pose.position.x - 0.1, current_pose.pose.position.y, current_pose.pose.position.z);
     move_to_xyz(current_pose.pose.position.x - 0.1, current_pose.pose.position.y, current_pose.pose.position.z);
 }
-
+    7
+*/
 int main(int argc, char* argv[])
 {
     rclcpp::init(argc, argv);
