@@ -48,7 +48,7 @@ void parse_data(char* data_str) {
 
         float vwc_m3_m3 = (0.0003879 * raw_vwc) - 0.6956; 
         float vwc_percent = vwc_m3_m3 * 100.0; 
-        float ec_us_cm = ec_val * 1000.0; 
+        float ec_us_cm = ec_val; 
         
         DEBUG_SERIAL.print("VWC Counts: "); 
         DEBUG_SERIAL.print(vwc_m3_m3);

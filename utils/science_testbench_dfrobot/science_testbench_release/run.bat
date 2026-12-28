@@ -21,3 +21,4 @@ python -m pip install openpyxl --quiet
 
 echo Launching application...
 python science_testbench.py
+pause
