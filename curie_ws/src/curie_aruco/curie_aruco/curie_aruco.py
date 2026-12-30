@@ -31,6 +31,12 @@ dist_coefficients = np.array([0.10607884343449489, -0.42881002780782407, -0.0070
 W = 0.354 # does not currently include aruco tags W and H are only for keyboard
 H = 0.123
 def make_key_positions():
+    """
+    generates a list of key positions relative to the corner value and stores it in the variable keys
+
+    returns:
+    a neatly formatted list of the positional data created
+    """
     r2, r3, r4, r5, r6 = 34.0, 52.3, 69.88, 90.17, 111
     keys = {
         '`': (10.0, r2), '1': (29.05, r2), '2': (48.1, r2), '3': (67.15, r2),
@@ -53,18 +59,42 @@ def make_key_positions():
 
 
 class MarkerDetectionSystem(Node):
+    """
+    The node containing all functionality for marker detection
 
+    instance variables:
+    KEY_POSITIONS: The key positions relative to the corner of the board
+    detector: The cv2 arucodetector object
+    cap: The videocapture from the camera
+    last_rvec: previous values for rotation vector
+    last_tvec: previous values for translation vector
+
+    methods:
+    __init__(self): initialization
+    timer_callback(self): called every frame, captures camera data to localize the arm
+    detect_markers(self, corners, ids): uses solvePnP and the corners/ids to get the rotation and translation vector to the top-left corner of the keyboard
+    handle_request(self, request, response): contains the logic for handling service requests and returns the position to the client
+    key_to_3d(self, key, rvec, tvec): converts a key to the corresponding pose relative to the camera based using rotation and translation vectors
+    rotation_matrix_to_quaternion(self, R): converts rotation matrices to quaternions
+    cleanup(self): cleans up opencv objects and windows
+    """
     def __init__(self):
+        """
+        __init__ method to create the key_pose service and related marker detection objects
+
+        output:
+        output relating to the success of node initialization and information on camera stream generation
+        """
         super().__init__('marker_detection_system')
 
-        self.KEY_POSITIONS = make_key_positions()
+        self.KEY_POSITIONS = make_key_positions() # creating the key positions list
 
-        aruco_dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
-        aruco_params = aruco.DetectorParameters()
+        aruco_dictionary = aruco.getPredefinedDictionary(aruco.DICT_4X4_50) # generates the dictionary we are using (4x4 grid with 50 possible ids)
+        aruco_params = aruco.DetectorParameters() # generates default detector parameters
         aruco_params.minMarkerPerimeterRate = 0.05 #Could increase this if we want to drown out smaller markers
         self.detector = aruco.ArucoDetector(aruco_dictionary, aruco_params)
 
-        self.cap = cv2.VideoCapture(0)
+        self.cap = cv2.VideoCapture(0) # opens feed 0 for video capture
         if not self.cap.isOpened():
             self.get_logger().error('Failed to open camera!')
 
@@ -73,24 +103,24 @@ class MarkerDetectionSystem(Node):
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
 
-        time.sleep(1.0)
+        time.sleep(1.0) # sleeping one second before reading from cap repeatedly to clear stale frames
         for _ in range(10):
             self.cap.read()
 
         w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        self.get_logger().info(f"[DEBUG] Camera actual resolution: {w}x{h}")
+        self.get_logger().info(f"[DEBUG] Camera actual resolution: {w}x{h}") # outputting the camera resolution and whether it's calibrated correctly
         if (w, h) != (1280, 720):
             self.get_logger().error(
                 f"Camera is {w}x{h} but calibration is for 1280x720. Poses will be wrong!")
 
-        time.sleep(1.0)
+        time.sleep(1.0) # clears the frame
         for _ in range(10):
             self.cap.read()
         if not self.cap.isOpened():
             self.get_logger().error('Failed to open camera!')
             
-        ret, probe_frame = self.cap.read()
+        ret, probe_frame = self.cap.read() # reading a final time and outputting the shape and calibrations
         if ret:
             self.get_logger().info(
                 f"[DEBUG] Camera frame shape: {probe_frame.shape} "
@@ -116,16 +146,22 @@ class MarkerDetectionSystem(Node):
         self.service = self.create_service(
             KeyPose, 'key_pose', self.handle_request,
             callback_group=self.service_cb_group
-        )
+        ) # creating the service
         self.timer = self.create_timer(
             1.0 / 30.0, self.timer_callback,
             callback_group=self.timer_cb_group
-        )
+        ) # initializing a timer to repeatedly call the localization
         
         self.get_logger().info('MarkerDetectionSystem node started')
 
     # each tick @ 30Hz grabs a cam feed 
     def timer_callback(self):
+        """
+        The code called each tick of the timer, gets frame info and computes a pose
+
+        output:
+        output relating to the camera read and pose calculation results
+        """
         ret, frame = self.cap.read()
         self.last_pose_time = time.monotonic()
         if not ret:
@@ -159,7 +195,7 @@ class MarkerDetectionSystem(Node):
             f"[DEBUG] Frame saw {len(id_list)} marker(s): {id_list}, "
             f"rejected candidates: {len(rejected) if rejected is not None else 0}",
             throttle_duration_sec=1.0
-        )
+        ) # outputting general information about the camera read
 
         # draw detected markers onto a copy for display, regardless of pose success
         display_frame = frame.copy()
@@ -180,7 +216,7 @@ class MarkerDetectionSystem(Node):
                 throttle_duration_sec=1.0
             )
             with self.pose_cv:
-                self.last_rvec = rvec
+                self.last_rvec = rvec # storing previous rotation and translation vectors
                 self.last_tvec = tvec
                 # Wake any waiting service call 
                 self.pose_cv.notify_all()
@@ -192,6 +228,19 @@ class MarkerDetectionSystem(Node):
             )
 
     def detect_markers(self, corners, ids):
+        """
+        helper function to handle the detection of markers using a list of marker detections with accompanying ids
+
+        parameters:
+        corners: The list of corner markers generated by detectMarkers()
+        ids: The list of ids corresponding to each marker
+
+        returns:
+        a rotation vector to the keyboard and a position vector to the top-left corner of the keyboard (Nothing if it couldn't work)
+
+        output:
+        output relating to the results of the detection attempts
+        """
         # Wait for 4 markers detected 
         if ids is None or len(ids) != 4:
             self.get_logger().info(
@@ -224,7 +273,7 @@ class MarkerDetectionSystem(Node):
             br[1]: np.array([W + OFFSET, H + OFFSET, 0.0], dtype=np.float32),
         }
 
-
+        # creating a list of object points (corner position of tag) and image points (the center point positions of each tag)
         object_pts, image_pts = [], []
         for i, mid in enumerate(ids.flatten()):
             if mid in marker_positions:
@@ -238,6 +287,7 @@ class MarkerDetectionSystem(Node):
             throttle_duration_sec=1.0
         )
 
+        # stopping if there's less than 4 detections (although we should consider using 3 instead)
         if len(object_pts) < 4:
             self.get_logger().info(
                 "[DEBUG] Not enough matched correspondences to run solvePnP",
@@ -270,6 +320,16 @@ class MarkerDetectionSystem(Node):
 
     # Look up the key, and fill request
     def handle_request(self, request, response):
+        """
+        Function containing logic for handling requests and returning the results of requests to the client
+
+        parameters:
+        request: The keycode passed in by the client
+        response: The response with the possible attributes determined by keyboard_interfaces
+
+        returns:
+        the result of the service call, which can include success states and the pose
+        """
         # Find the requested key 
         key = request.key
         self.get_logger().info(f"Looking for key '{key}'")
@@ -284,8 +344,8 @@ class MarkerDetectionSystem(Node):
                 self.get_logger().warn(f"Waiting for Aruco marker for key '{key}'...")
             self.pose_cv.wait_for(
                 lambda: self.last_rvec is not None and self.last_tvec is not None
-            )
-            rvec = self.last_rvec.copy()
+            ) # waiting for last_rvec and last_tvec to exist if they don't currently (if we are waiting for a detection)
+            rvec = self.last_rvec.copy() # ensuring that the current values used are equal to the previous ones
             tvec = self.last_tvec.copy()
 
         # DEBUG: confirm handle_request unblocked and which pose it's using
@@ -303,22 +363,36 @@ class MarkerDetectionSystem(Node):
             f"x={position[0]:.4f} y={position[1]:.4f} z={position[2]:.4f}"
         )
 
-        response.pose.header.stamp = self.get_clock().now().to_msg()
+        response.pose.header.stamp = self.get_clock().now().to_msg() # configuring response pose data
         response.pose.header.frame_id = "camera_frame"
         response.pose.pose.position.x = float(position[0])
         response.pose.pose.position.y = float(position[1])
         response.pose.pose.position.z = float(position[2])
 
-        R, _ = cv2.Rodrigues(rvec) # getting the keyboard's orientation
+        R, _ = cv2.Rodrigues(rvec) # getting the keyboard's orientation (converting the rvec to a rotation matrix)
         response.pose.pose.orientation = self.rotation_matrix_to_quaternion(R)
         response.success = True
         return response
 
     def key_to_3d(self, key, rvec, tvec):
-        x, y = self.KEY_POSITIONS[key]
+        """
+        helper function to convert a given key to a 3D coordinate from the camera
+
+        parameters:
+        key: a string for the key which needs to be converted
+        rvec: the rotation vector to the top-left corner of the keyboard
+        tvec: the translation vector to the top-left corner of the keyboard
+        
+        returns:
+        a transformed pose representing the position of the key requested, based on the camera position
+
+        output:
+        debugging information relating to the key and the poses
+        """
+        x, y = self.KEY_POSITIONS[key] # using the key positions of the key and converting to an array in next line
         key_pos_kb = np.array([[x, y, 0.0]], dtype=np.float32)
-        R, _ = cv2.Rodrigues(rvec)
-        pos_camera = R @ key_pos_kb.T + tvec
+        R, _ = cv2.Rodrigues(rvec)  # converting the rvec to a rotation matrix
+        pos_camera = R @ key_pos_kb.T + tvec # getting the position relative to the camera by applying the rotation matrix to the key position and adding it to the translation matrix to the corner
 
         # DEBUG: show the keyboard-local coordinate being transformed
         self.get_logger().info(
@@ -330,8 +404,17 @@ class MarkerDetectionSystem(Node):
         return pos_camera.flatten()
 
     # ROS uses quaternions and not rotation matrices 
-    def rotation_matrix_to_quaternion(self, R): 
-        trace = R[0, 0] + R[1, 1] + R[2, 2]
+    def rotation_matrix_to_quaternion(self, R):
+        """
+        converts a rotation matrix (opencv) to quaternion (ros2)
+
+        parameters:
+        R: the rotation matrix to convert
+
+        returns:
+        the quaternion corresponding to the rotation matrix
+        """
+        trace = R[0, 0] + R[1, 1] + R[2, 2] # this uses Shepperd's method of converting rotation matrices to quaternions
         if trace > 0:
             s = 0.5 / np.sqrt(trace + 1.0)
             w = 0.25 / s
@@ -361,12 +444,21 @@ class MarkerDetectionSystem(Node):
         return q
 
     def cleanup(self):
+        """
+        cleanup function to delete opencv objects and windows
+        """
         self.cap.release()
         cv2.destroyAllWindows()
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    """
+    ran when this program is run as main
+
+    output:
+    aruco feed
+    """
+    rclpy.init(args=args) # initializing everything
     node = MarkerDetectionSystem()
     executor = MultiThreadedExecutor()
     executor.add_node(node)
@@ -376,19 +468,19 @@ def main(args=None):
     spin_thread.start()
 
     try:
-        while rclpy.ok():
+        while rclpy.ok(): # while rclpy is up check if the frame exists and if not display the feed
             with node.frame_lock:
                 frame = None if node.last_frame is None else node.last_frame.copy()
 
             if frame is not None:
                 cv2.imshow('Aruco Feed', frame)
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+            if cv2.waitKey(1) & 0xFF == ord('q'): # interrupts
                 break
     except KeyboardInterrupt:
         pass
     finally:
-        node.cleanup()
+        node.cleanup() # cleaning up
         node.destroy_node()
         rclpy.shutdown()
 
