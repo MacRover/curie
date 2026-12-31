@@ -17,7 +17,7 @@ mock_runners:
         max_velocity: 10.0
         max_acceleration: 30.0
         status_rates: [0, 0, 0, 0, 0, 50, 0, 0, 20]
-        listen_for_heartbeat: true
+        listen_for_heartbeat: false
         heartbeat_timeout: 2.0
         flash:
           position_factor: 1.0
@@ -31,7 +31,7 @@ mock_runners:
         max_velocity: 10.0
         max_acceleration: 30.0
         status_rates: [0, 0, 0, 0, 0, 50, 0, 0, 20]
-        listen_for_heartbeat: true
+        listen_for_heartbeat: false
         heartbeat_timeout: 2.0
         flash:
           position_factor: 1.0
@@ -45,7 +45,7 @@ mock_runners:
         max_velocity: 10.0
         max_acceleration: 30.0
         status_rates: [0, 0, 0, 0, 0, 50, 0, 0, 20]
-        listen_for_heartbeat: true
+        listen_for_heartbeat: false
         heartbeat_timeout: 2.0
         flash:
           position_factor: 1.0
@@ -59,7 +59,7 @@ mock_runners:
         max_velocity: 10.0
         max_acceleration: 30.0
         status_rates: [0, 0, 0, 0, 0, 50, 0, 0, 20]
-        listen_for_heartbeat: true
+        listen_for_heartbeat: false
         heartbeat_timeout: 2.0
         flash:
           position_factor: 1.0
@@ -73,7 +73,7 @@ mock_runners:
         max_velocity: 10.0
         max_acceleration: 30.0
         status_rates: [0, 0, 0, 0, 0, 50, 0, 0, 20]
-        listen_for_heartbeat: true
+        listen_for_heartbeat: false
         heartbeat_timeout: 2.0
         flash:
           position_factor: 1.0
